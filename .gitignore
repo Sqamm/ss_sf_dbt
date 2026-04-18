@@ -1,3 +1,5 @@
 .venv/
 venv/
 .env
+.venv_snow/
+.user.yml
