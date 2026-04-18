@@ -1,0 +1,185 @@
+version: 2
+
+models:
+  - name: mart_sessions
+    description: >
+      One row per GA4 session. Aggregated from `stg_ga4__events` on
+      (user_pseudo_id, session_id). Provides session timing, first-touch
+      traffic attribution, per-event-type counts, funnel-stage reach flags,
+      and total purchase revenue. Sessions with a null user_pseudo_id or
+      session_id are excluded.
+    columns:
+      - name: session_pk
+        description: >
+          Surrogate primary key for the session. Built with
+          `dbt_utils.generate_surrogate_key` over
+          (user_pseudo_id, session_id).
+        data_tests:
+          - not_null
+          - unique
+
+      - name: user_pseudo_id
+        description: "GA4 pseudonymous user identifier."
+        data_tests:
+          - not_null
+
+      - name: session_id
+        description: >
+          GA4 session identifier. Unique per user, NOT globally unique - the
+          same `session_id` integer can appear for multiple users.
+        data_tests:
+          - not_null
+
+      - name: session_date
+        description: "Calendar date of the first event in the session."
+
+      - name: session_started_at
+        description: "Timestamp of the first event in the session."
+        data_tests:
+          - not_null
+
+      - name: session_ended_at
+        description: "Timestamp of the last event in the session."
+        data_tests:
+          - not_null
+
+      - name: session_duration_seconds
+        description: >
+          Seconds between the first and last event in the session.
+          Zero for sessions with only one event.
+
+      - name: traffic_source
+        description: "Traffic source from the first event in the session."
+
+      - name: traffic_medium
+        description: "Traffic medium from the first event in the session."
+
+      - name: traffic_campaign
+        description: "Traffic campaign from the first event in the session."
+
+      - name: device_category
+        description: "Device category from the first event in the session."
+
+      - name: event_count
+        description: "Total number of events in the session."
+
+      - name: page_view_count
+        description: "Number of `page_view` events in the session."
+      - name: view_item_count
+        description: "Number of `view_item` events in the session."
+      - name: add_to_cart_count
+        description: "Number of `add_to_cart` events in the session."
+      - name: begin_checkout_count
+        description: "Number of `begin_checkout` events in the session."
+      - name: purchase_count
+        description: "Number of `purchase` events in the session."
+
+      - name: did_view_item
+        description: "True if the session contained at least one `view_item` event."
+      - name: did_add_to_cart
+        description: "True if the session contained at least one `add_to_cart` event."
+      - name: did_begin_checkout
+        description: "True if the session contained at least one `begin_checkout` event."
+      - name: did_purchase
+        description: "True if the session contained at least one `purchase` event."
+
+      - name: purchase_revenue
+        description: >
+          Sum of `purchase_revenue` across all events in the session. Will be
+          null for sessions that did not purchase.
+
+  - name: mart_session_funnel
+    description: >
+      One row per session, augmenting `mart_sessions` with funnel-stage
+      classification. Includes `deepest_stage_reached` (numeric 0-5),
+      `deepest_stage_name` (string label), reach flags for each stage, and the
+      timestamp at which the session reached its deepest stage. Designed to be
+      the granular table that powers a Streamlit dashboard's filtered views.
+    columns:
+      - name: session_pk
+        description: "Surrogate primary key. Joins to `mart_sessions.session_pk`."
+        data_tests:
+          - not_null
+          - unique
+      - name: deepest_stage_reached
+        description: >
+          Numeric funnel stage 0-5 representing the deepest point this session
+          reached: 0=no funnel activity, 1=page_view, 2=view_item, 3=add_to_cart,
+          4=begin_checkout, 5=purchase.
+        data_tests:
+          - not_null
+          - accepted_values:
+              values: [0, 1, 2, 3, 4, 5]
+              quote: false
+      - name: deepest_stage_name
+        description: "String label corresponding to `deepest_stage_reached`."
+        data_tests:
+          - not_null
+          - accepted_values:
+              values:
+                - 'no_funnel_activity'
+                - 'page_view'
+                - 'view_item'
+                - 'add_to_cart'
+                - 'begin_checkout'
+                - 'purchase'
+      - name: drop_off_at
+        description: >
+          Timestamp of the deepest-stage event in the session. For sessions
+          with no funnel events (`deepest_stage_reached = 0`), this is null.
+      - name: did_reach_page_view
+        description: "True if the session contained at least one `page_view` event."
+      - name: did_reach_view_item
+        description: "True if the session reached the `view_item` stage."
+      - name: did_reach_add_to_cart
+        description: "True if the session reached the `add_to_cart` stage."
+      - name: did_reach_begin_checkout
+        description: "True if the session reached the `begin_checkout` stage."
+      - name: did_reach_purchase
+        description: "True if the session completed a `purchase`."
+
+  - name: mart_funnel_summary
+    description: >
+      One row per funnel stage, with reach counts and conversion rates
+      computed across all sessions in `mart_session_funnel`. Pre-aggregated
+      shape for the canonical funnel chart and headline KPIs.
+    columns:
+      - name: stage_num
+        description: "Numeric funnel stage 1-5."
+        data_tests:
+          - not_null
+          - unique
+          - accepted_values:
+              values: [1, 2, 3, 4, 5]
+              quote: false
+      - name: stage_name
+        description: "String label for the stage."
+        data_tests:
+          - not_null
+          - unique
+      - name: sessions_reached
+        description: >
+          Cumulative count of sessions whose `deepest_stage_reached` is at
+          least this stage.
+        data_tests:
+          - not_null
+      - name: sessions_dropped_here
+        description: >
+          Count of sessions whose deepest stage reached was exactly this
+          stage (i.e. they bailed out at this point in the funnel).
+        data_tests:
+          - not_null
+      - name: total_sessions
+        description: >
+          Total session count (constant across all rows). Includes sessions
+          with no funnel activity (`deepest_stage_reached = 0`).
+      - name: share_of_total_sessions
+        description: "`sessions_reached / total_sessions`. Useful for headline %."
+      - name: conversion_from_prev_stage
+        description: >
+          `sessions_reached / lag(sessions_reached)`. Conversion rate from the
+          previous funnel stage. Null for stage 1.
+      - name: drop_off_rate_at_stage
+        description: >
+          `sessions_dropped_here / sessions_reached`. Share of sessions that
+          reached this stage and went no further.

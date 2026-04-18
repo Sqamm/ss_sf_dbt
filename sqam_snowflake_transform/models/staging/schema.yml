@@ -1,0 +1,35 @@
+version: 2
+
+models:
+  - name: stg_ga4__events
+    description: >
+      Session/event grain view of GA4 events. One row per event. Columns from
+      the raw CSV are cast to their natural types and renamed for clarity.
+    columns:
+      - name: event_id
+        description: >
+          Surrogate primary key for an event. Built with
+          `dbt_utils.generate_surrogate_key` over
+          (user_pseudo_id, event_timestamp, event_name).
+        data_tests:
+          - not_null
+          - unique
+
+  - name: stg_ga4__event_items
+    description: >
+      Event x item grain view of GA4 commerce events. One row per item within
+      each event. Inherits the event-level columns from the items CSV and adds
+      item-level attributes.
+    columns:
+      - name: event_id
+        description: >
+          Surrogate key of the parent event. Built with
+          `dbt_utils.generate_surrogate_key` over
+          (user_pseudo_id, event_timestamp, event_name). Useful for joining
+          back to `stg_ga4__events`.
+
+      - name: event_item_id
+        description: >
+          Surrogate key for an event-item row. Built with
+          `dbt_utils.generate_surrogate_key` over
+          (user_pseudo_id, event_timestamp, event_name, item_id).

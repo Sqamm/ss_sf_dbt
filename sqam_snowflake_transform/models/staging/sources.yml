@@ -1,0 +1,102 @@
+version: 2
+
+sources:
+  - name: ga4_raw
+    description: >
+      Raw GA4 obfuscated-ecommerce sample data loaded from BigQuery CSV exports
+      by `setup/setup.sql`. All columns are typed as STRING in the landing
+      tables so that loads never fail on casting; downstream staging models are
+      responsible for casting and cleaning.
+    database: MARKETING_DEMO
+    schema: RAW
+    tables:
+      - name: ga4_events_flat
+        description: >
+          Session/event grain. One row per GA4 event for the event types
+          session_start, page_view, view_item, add_to_cart, begin_checkout, and
+          purchase, for January 2021.
+        columns:
+          - name: event_date
+            description: "Calendar date of the event (YYYY-MM-DD as string)."
+          - name: event_timestamp
+            description: "Event timestamp (ISO-8601 string)."
+            data_tests:
+              - not_null
+          - name: event_name
+            description: "GA4 event name (e.g. purchase, page_view)."
+            data_tests:
+              - not_null
+          - name: user_pseudo_id
+            description: "GA4 pseudonymous user identifier."
+            data_tests:
+              - not_null
+          - name: ga_session_id
+            description: "Session identifier pulled from event_params."
+          - name: source
+            description: "Traffic source (traffic_source.source)."
+          - name: medium
+            description: "Traffic medium (traffic_source.medium)."
+          - name: campaign
+            description: "Traffic campaign name (traffic_source.name)."
+          - name: device_category
+            description: "Device category (desktop, mobile, tablet)."
+          - name: purchase_revenue
+            description: >
+              Revenue attributed to the event when it is a purchase event
+              (ecommerce.purchase_revenue). Null/empty for non-purchase rows.
+
+      - name: ga4_event_items_flat
+        description: >
+          Event x item grain. One row per item within each commerce event
+          (view_item, add_to_cart, begin_checkout, purchase) for January 2021.
+        columns:
+          - name: event_date
+            description: "Calendar date of the event (YYYY-MM-DD as string)."
+          - name: event_timestamp
+            description: "Event timestamp (ISO-8601 string)."
+            data_tests:
+              - not_null
+          - name: event_name
+            description: "GA4 event name."
+            data_tests:
+              - not_null
+          - name: user_pseudo_id
+            description: "GA4 pseudonymous user identifier."
+            data_tests:
+              - not_null
+          - name: ga_session_id
+            description: "Session identifier pulled from event_params."
+          - name: source
+            description: "Traffic source."
+          - name: medium
+            description: "Traffic medium."
+          - name: campaign
+            description: "Traffic campaign name."
+          - name: device_category
+            description: "Device category."
+          - name: transaction_id
+            description: >
+              Ecommerce transaction id. Populated for purchase events; can be
+              null/empty for upstream funnel events.
+          - name: item_id
+            description: "Product/item identifier."
+          - name: item_name
+            description: "Product/item display name."
+          - name: item_brand
+            description: "Product brand."
+          - name: item_category
+            description: "Primary item category."
+          - name: item_category2
+            description: "Item category level 2."
+          - name: item_category3
+            description: "Item category level 3."
+          - name: item_category4
+            description: "Item category level 4."
+          - name: item_category5
+            description: "Item category level 5."
+          - name: price
+            description: "Unit price of the item."
+          - name: quantity
+            description: "Quantity of the item in the event."
+          - name: item_revenue
+            description: "Revenue attributed to this item row."

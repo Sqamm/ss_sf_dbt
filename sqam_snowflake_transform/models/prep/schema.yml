@@ -1,0 +1,61 @@
+version: 2
+
+models:
+  - name: int_funnel_events
+    description: >
+      Ephemeral building block for funnel analysis. Filters `stg_ga4__events`
+      down to events that count as funnel stages (page_view, view_item,
+      add_to_cart, begin_checkout, purchase) and tags each with a numeric
+      stage. Adds two window-derived columns: `session_max_funnel_stage` (the
+      deepest stage the session reached) and `event_seq_in_session` (1-based
+      ordering of funnel events within the session by timestamp).
+    columns:
+      - name: session_pk
+        description: >
+          Surrogate key for the parent session, hashed the same way as
+          `mart_sessions.session_pk` so the two can be joined.
+      - name: user_pseudo_id
+        description: "GA4 pseudonymous user identifier."
+      - name: session_id
+        description: "GA4 session identifier (unique within a user)."
+      - name: event_timestamp
+        description: "Timestamp of this funnel event."
+      - name: event_name
+        description: "Original GA4 event name."
+      - name: funnel_stage
+        description: >
+          Numeric funnel stage 1-5: page_view=1, view_item=2, add_to_cart=3,
+          begin_checkout=4, purchase=5. Null for non-funnel events (filtered
+          out by this model anyway). Use `event_name` for the string label.
+      - name: session_max_funnel_stage
+        description: >
+          Deepest funnel stage reached by this session. Constant across all
+          rows of the same session. Filtering `where funnel_stage = session_max_funnel_stage`
+          gives you the row(s) at the drop-off point.
+      - name: event_seq_in_session
+        description: >
+          1-based ordinal of this funnel event within its session, ordered by
+          `event_timestamp` (with `funnel_stage` as a tiebreaker).
+
+  - name: int_funnel_stage_counts
+    description: >
+      Ephemeral wide-format building block for `mart_funnel_summary`. Single
+      row, one column per funnel stage (`page_view`, `view_item`,
+      `add_to_cart`, `begin_checkout`, `purchase`) holding the count of
+      sessions that reached that stage or beyond. Also carries
+      `total_sessions`. Designed so that a single `dbt_utils.unpivot()` call
+      in the downstream mart turns it directly into the long format with
+      `stage_name` and `sessions_reached` columns.
+    columns:
+      - name: total_sessions
+        description: "Total session count across all of `mart_session_funnel`."
+      - name: page_view
+        description: "Sessions that reached the `page_view` stage or beyond."
+      - name: view_item
+        description: "Sessions that reached the `view_item` stage or beyond."
+      - name: add_to_cart
+        description: "Sessions that reached the `add_to_cart` stage or beyond."
+      - name: begin_checkout
+        description: "Sessions that reached the `begin_checkout` stage or beyond."
+      - name: purchase
+        description: "Sessions that reached the `purchase` stage."
