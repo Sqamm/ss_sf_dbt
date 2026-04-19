@@ -23,15 +23,23 @@ renamed as (
 
 deduped as (
 
-    -- Keep one row per natural key (user_pseudo_id, event_timestamp, event_name).
+    -- Keep one row per natural key
+    -- (user_pseudo_id, session_id, event_timestamp, event_name).
+    -- session_id is included because returning users can fire the same event
+    -- at the same timestamp across different sessions.
+    -- Drop rows missing any surrogate key component so the generated event_id
+    -- is always unique and non-null.
     -- The order_by makes the choice deterministic so re-runs are stable.
     select *
     from renamed
+    where user_pseudo_id  is not null
+      and session_id      is not null
+      and event_timestamp is not null
+      and event_name      is not null
     qualify row_number() over (
-        partition by user_pseudo_id, event_timestamp, event_name
+        partition by user_pseudo_id, session_id, event_timestamp, event_name
         order by
             coalesce(cast(event_date        as varchar), ''),
-            coalesce(cast(session_id        as varchar), ''),
             coalesce(traffic_source, ''),
             coalesce(traffic_medium, ''),
             coalesce(traffic_campaign, ''),
@@ -44,9 +52,14 @@ deduped as (
 final as (
 
     select
+        -- Format the timestamp at full (nanosecond) precision before hashing.
+        -- Snowflake's default cast(timestamp_ntz as varchar) truncates to
+        -- millisecond precision (FF3), which collides GA4's microsecond
+        -- timestamps and produces duplicate event_ids.
         {{ dbt_utils.generate_surrogate_key([
             'user_pseudo_id',
-            'event_timestamp',
+            'session_id',
+            "to_varchar(event_timestamp, 'YYYY-MM-DD HH24:MI:SS.FF9')",
             'event_name'
         ]) }} as event_id,
         *

@@ -1,0 +1,11 @@
+definition_version: 1
+
+streamlit:
+  name: ga4_funnel_dashboard
+  schema: PROD
+  database: MARKETING_DEMO
+  stage: streamlit
+  query_warehouse: COMPUTE_WH
+  main_file: streamlit_app.py
+  env_file: environment.yml
+  title: GA4 Funnel Dashboard

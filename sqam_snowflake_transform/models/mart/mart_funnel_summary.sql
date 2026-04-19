@@ -13,14 +13,16 @@ with unpivoted as (
 with_stage_num as (
 
     select
-        case stage_name
+        -- dbt_utils.unpivot emits stage_name using Snowflake's stored
+        -- (uppercase) column identifiers, so normalize before matching.
+        case lower(stage_name)
             when 'page_view'      then 1
             when 'view_item'      then 2
             when 'add_to_cart'    then 3
             when 'begin_checkout' then 4
             when 'purchase'       then 5
         end                                      as stage_num,
-        stage_name,
+        lower(stage_name)                        as stage_name,
         sessions_reached,
         total_sessions
     from unpivoted

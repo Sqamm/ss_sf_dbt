@@ -38,14 +38,20 @@ renamed as (
 deduped as (
 
     -- Keep one row per natural key
-    -- (user_pseudo_id, event_timestamp, event_name, item_id).
+    -- (user_pseudo_id, session_id, event_timestamp, event_name, item_id).
+    -- session_id is included so event_id joins cleanly back to stg_ga4__events,
+    -- which also keys on session to disambiguate returning users.
     select *
     from renamed
+    where user_pseudo_id  is not null
+      and session_id      is not null
+      and event_timestamp is not null
+      and event_name      is not null
+      and item_id         is not null
     qualify row_number() over (
-        partition by user_pseudo_id, event_timestamp, event_name, item_id
+        partition by user_pseudo_id, session_id, event_timestamp, event_name, item_id
         order by
             coalesce(cast(event_date    as varchar), ''),
-            coalesce(cast(session_id    as varchar), ''),
             coalesce(traffic_source, ''),
             coalesce(traffic_medium, ''),
             coalesce(traffic_campaign, ''),
@@ -60,22 +66,47 @@ deduped as (
 
 ),
 
-final as (
+keyed as (
 
     select
+        -- Format the timestamp at full (nanosecond) precision before hashing.
+        -- Snowflake's default cast(timestamp_ntz as varchar) truncates to
+        -- millisecond precision (FF3), which collides GA4's microsecond
+        -- timestamps. Must match the format used in stg_ga4__events so the
+        -- event_id values join cleanly across the two models.
         {{ dbt_utils.generate_surrogate_key([
             'user_pseudo_id',
-            'event_timestamp',
+            'session_id',
+            "to_varchar(event_timestamp, 'YYYY-MM-DD HH24:MI:SS.FF9')",
             'event_name'
         ]) }} as event_id,
         {{ dbt_utils.generate_surrogate_key([
             'user_pseudo_id',
-            'event_timestamp',
+            'session_id',
+            "to_varchar(event_timestamp, 'YYYY-MM-DD HH24:MI:SS.FF9')",
             'event_name',
             'item_id'
         ]) }} as event_item_id,
         *
     from deduped
+
+),
+
+final as (
+
+    -- Drop item rows whose parent event isn't present in stg_ga4__events.
+    -- The two source CSVs are independent BigQuery extracts and don't always
+    -- have full row coverage of each other, so some items reference events
+    -- that simply weren't exported on the events side. Filtering here keeps
+    -- the relationships test honest and means downstream models can rely on
+    -- every event_id in this table joining cleanly back to the events model.
+    select i.*
+    from keyed i
+    where exists (
+        select 1
+        from {{ ref('stg_ga4__events') }} e
+        where e.event_id = i.event_id
+    )
 
 )
 

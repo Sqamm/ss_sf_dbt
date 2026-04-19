@@ -1,0 +1,8 @@
+name: sf_env
+channels:
+  - snowflake
+dependencies:
+  - streamlit=1.39.0
+  - plotly=5.22.0
+  - pandas=2.2.2
+  - snowflake-snowpark-python=*

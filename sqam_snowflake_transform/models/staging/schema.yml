@@ -10,7 +10,9 @@ models:
         description: >
           Surrogate primary key for an event. Built with
           `dbt_utils.generate_surrogate_key` over
-          (user_pseudo_id, event_timestamp, event_name).
+          (user_pseudo_id, session_id, event_timestamp, event_name).
+          session_id is part of the key because returning users can fire the
+          same event at the same timestamp across different sessions.
         data_tests:
           - not_null
           - unique
@@ -19,17 +21,27 @@ models:
     description: >
       Event x item grain view of GA4 commerce events. One row per item within
       each event. Inherits the event-level columns from the items CSV and adds
-      item-level attributes.
+      item-level attributes. Item rows whose parent event_id is not present in
+      `stg_ga4__events` are dropped, so every row here is guaranteed to join
+      back to the events model.
     columns:
       - name: event_id
         description: >
           Surrogate key of the parent event. Built with
           `dbt_utils.generate_surrogate_key` over
-          (user_pseudo_id, event_timestamp, event_name). Useful for joining
-          back to `stg_ga4__events`.
+          (user_pseudo_id, session_id, event_timestamp, event_name). Useful
+          for joining back to `stg_ga4__events`.
+        data_tests:
+          - not_null
+          - relationships:
+              to: ref('stg_ga4__events')
+              field: event_id
 
       - name: event_item_id
         description: >
-          Surrogate key for an event-item row. Built with
+          Surrogate primary key for an event-item row. Built with
           `dbt_utils.generate_surrogate_key` over
-          (user_pseudo_id, event_timestamp, event_name, item_id).
+          (user_pseudo_id, session_id, event_timestamp, event_name, item_id).
+        data_tests:
+          - not_null
+          - unique

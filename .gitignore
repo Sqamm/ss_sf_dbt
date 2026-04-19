@@ -1,3 +1,9 @@
 .venv/
 venv/
 .env
+profiles.yml
+**/profiles.yml
+.dbt/
+*.pem
+*.p8
+secrets/

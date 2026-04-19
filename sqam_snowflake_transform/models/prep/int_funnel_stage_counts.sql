@@ -1,3 +1,5 @@
+-- materialized as view as values are unpivoted
+{{ config(materialized='view') }}
 with sessions as (
 
     select * from {{ ref('mart_session_funnel') }}
