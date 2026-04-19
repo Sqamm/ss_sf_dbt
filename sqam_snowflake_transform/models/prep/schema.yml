@@ -37,6 +37,51 @@ models:
           1-based ordinal of this funnel event within its session, ordered by
           `event_timestamp` (with `funnel_stage` as a tiebreaker).
 
+  - name: int_funnel_item_events
+    description: >
+      Ephemeral building block for item-level funnel analysis. Filters
+      `stg_ga4__event_items` down to the commerce funnel events (view_item,
+      add_to_cart, begin_checkout, purchase) and tags each event-item row with
+      its numeric funnel stage. One row per (event, item). Item category is
+      flattened from the primary `item_category_1` column; the deeper category
+      levels are intentionally dropped here since the dashboard only uses the
+      top level.
+    columns:
+      - name: session_pk
+        description: >
+          Surrogate key for the parent session, hashed the same way as
+          `mart_sessions.session_pk` so the two can be joined.
+      - name: event_id
+        description: >
+          FK to `stg_ga4__events.event_id`. Every row here is guaranteed to
+          join to events because `stg_ga4__event_items` already enforces
+          referential integrity.
+      - name: event_item_id
+        description: "Surrogate key at event x item grain. Not unique in this model."
+      - name: funnel_stage
+        description: >
+          Numeric funnel stage 2-5: view_item=2, add_to_cart=3,
+          begin_checkout=4, purchase=5. Unlike the session-level funnel this
+          model has no stage 1 (page_view) because items are only attached to
+          commerce events.
+      - name: item_id
+        description: "GA4 item identifier (SKU)."
+      - name: item_name
+        description: "Human-readable item name."
+      - name: item_brand
+        description: "Item brand."
+      - name: item_category
+        description: >
+          Top-level item category, sourced from `item_category_1` in staging.
+      - name: quantity
+        description: "Units for this item on this event. Populated on purchases."
+      - name: unit_price
+        description: "Listed unit price for the item at the time of the event."
+      - name: item_revenue
+        description: >
+          Revenue attributed to this item on this event. Populated on
+          `purchase` events.
+
   - name: int_funnel_stage_counts
     description: >
       Ephemeral wide-format building block for `mart_funnel_summary`. Single

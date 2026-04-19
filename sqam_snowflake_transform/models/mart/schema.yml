@@ -138,6 +138,81 @@ models:
       - name: did_reach_purchase
         description: "True if the session completed a `purchase`."
 
+  - name: mart_session_item_funnel
+    description: >
+      One row per (session, item). Item-level analogue of `mart_session_funnel`.
+      For every item a session interacted with (viewed, carted, checked out,
+      or purchased), records reach flags and per-stage event counts plus
+      item-level purchase revenue. Designed to power item drop-off analysis:
+      join to `mart_sessions` by `session_pk` to apply the same date / traffic
+      / device filters used elsewhere in the dashboard.
+    columns:
+      - name: session_item_pk
+        description: >
+          Surrogate primary key, hashed from (session_pk, item_id).
+        data_tests:
+          - not_null
+          - unique
+      - name: session_pk
+        description: "FK to `mart_sessions.session_pk`."
+        data_tests:
+          - not_null
+          - relationships:
+              to: ref('mart_sessions')
+              field: session_pk
+      - name: item_id
+        description: "GA4 item identifier (SKU)."
+        data_tests:
+          - not_null
+      - name: item_name
+        description: "Human-readable item name."
+      - name: item_brand
+        description: "Item brand."
+      - name: item_category
+        description: "Top-level item category (sourced from `item_category_1`)."
+      - name: view_item_count
+        description: "Number of `view_item` events for this item in this session."
+      - name: add_to_cart_count
+        description: "Number of `add_to_cart` events for this item in this session."
+      - name: begin_checkout_count
+        description: "Number of `begin_checkout` events for this item in this session."
+      - name: purchase_count
+        description: "Number of `purchase` events for this item in this session."
+      - name: did_view_item
+        description: "True if the session viewed this item at least once."
+      - name: did_add_to_cart
+        description: "True if the session carted this item at least once."
+      - name: did_begin_checkout
+        description: "True if the session reached checkout with this item."
+      - name: did_purchase
+        description: "True if the session purchased this item."
+      - name: deepest_stage_reached
+        description: >
+          Deepest funnel stage this (session, item) pair reached: 2=view_item,
+          3=add_to_cart, 4=begin_checkout, 5=purchase.
+        data_tests:
+          - not_null
+          - accepted_values:
+              values: [2, 3, 4, 5]
+              quote: false
+      - name: deepest_stage_name
+        description: "String label corresponding to `deepest_stage_reached`."
+        data_tests:
+          - accepted_values:
+              values:
+                - 'view_item'
+                - 'add_to_cart'
+                - 'begin_checkout'
+                - 'purchase'
+      - name: units_purchased
+        description: >
+          Total units of this item purchased in this session. Null when the
+          session did not purchase this item.
+      - name: item_revenue
+        description: >
+          Revenue attributed to this item in this session. Null when the
+          session did not purchase this item.
+
   - name: mart_funnel_summary
     description: >
       One row per funnel stage, with reach counts and conversion rates

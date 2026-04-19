@@ -19,6 +19,7 @@ configurable in the sidebar:
 - `MART_FUNNEL_SUMMARY`
 - `MART_SESSION_FUNNEL`
 - `MART_SESSIONS`
+- `MART_SESSION_ITEM_FUNNEL`
 
 Run `dbt build` first if you've made model changes.
 

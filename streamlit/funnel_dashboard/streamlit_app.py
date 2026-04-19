@@ -2,9 +2,10 @@
 GA4 Funnel Dashboard - Streamlit in Snowflake.
 
 Reads from the dbt project's mart layer:
-  - MART_FUNNEL_SUMMARY     (one row per funnel stage)
-  - MART_SESSION_FUNNEL     (one row per session, with reach flags)
-  - MART_SESSIONS           (one row per session, with revenue + traffic)
+  - MART_FUNNEL_SUMMARY         (one row per funnel stage)
+  - MART_SESSION_FUNNEL         (one row per session, with reach flags)
+  - MART_SESSIONS               (one row per session, with revenue + traffic)
+  - MART_SESSION_ITEM_FUNNEL    (one row per session x item, reach flags)
 
 Set the database/schema in the sidebar (defaults to MARKETING_DEMO.PROD).
 """
@@ -469,6 +470,224 @@ with col_segment:
             "AOV": st.column_config.NumberColumn("AOV", format="$%.2f"),
         },
     )
+
+# ---------- Row 4: Item-level funnel --------------------------------------- #
+
+st.divider()
+st.subheader("Item-level funnel")
+st.caption(
+    "How far down the funnel did the sessions that interacted with each item "
+    "get? A session is counted once per item it touched, so a single session "
+    "that viewed, carted, and purchased the same product adds 1 to every "
+    "reached stage. The sidebar filters (date / traffic / device) apply here."
+)
+
+item_ctrl1, item_ctrl2, item_ctrl3 = st.columns([1, 1, 2])
+top_n_items = item_ctrl1.number_input(
+    "Show top N items",
+    min_value=5, max_value=100, value=15, step=5,
+    help="Items are ranked by the 'Sort by' metric.",
+)
+item_sort_metric = item_ctrl2.selectbox(
+    "Sort by",
+    options=[
+        ("sessions_viewed",      "Sessions viewed"),
+        ("sessions_carted",      "Sessions carted"),
+        ("sessions_purchased",   "Sessions purchased"),
+        ("revenue",              "Revenue"),
+        ("cart_to_purchase",     "Cart -> Purchase rate"),
+        ("view_to_purchase",     "View -> Purchase rate"),
+    ],
+    format_func=lambda x: x[1],
+    key="item_sort_metric",
+)[0]
+min_item_sessions = item_ctrl3.slider(
+    "Minimum sessions that reached any stage for the item",
+    min_value=1, max_value=500, value=10,
+    help="Filters out long-tail items with tiny sample sizes before ranking.",
+)
+
+
+@st.cache_data(ttl=300, show_spinner="Loading item funnel...")
+def load_session_items(db: str, schema: str, where: str) -> pd.DataFrame:
+    return session.sql(f"""
+        select
+            i.item_id,
+            i.item_name,
+            i.item_brand,
+            i.item_category,
+            i.did_view_item,
+            i.did_add_to_cart,
+            i.did_begin_checkout,
+            i.did_purchase,
+            i.units_purchased,
+            i.item_revenue
+        from {fq('MART_SESSION_ITEM_FUNNEL')} i
+        join {fq('MART_SESSIONS')} s using (session_pk)
+        where {where}
+    """).to_pandas()
+
+
+session_items_df = load_session_items(db, schema, where_sql)
+
+if session_items_df.empty:
+    st.info("No item-level data for the current filters.")
+else:
+    item_funnel = (
+        session_items_df
+        .assign(
+            item_label=lambda d: (
+                d["ITEM_NAME"].fillna("(unnamed)").astype(str)
+                + "  |  "
+                + d["ITEM_ID"].astype(str)
+            ),
+        )
+        .groupby(["ITEM_ID", "item_label"], as_index=False, dropna=False)
+        .agg(
+            sessions_viewed=(
+                "DID_VIEW_ITEM",
+                lambda s: int(s.fillna(False).sum()),
+            ),
+            sessions_carted=(
+                "DID_ADD_TO_CART",
+                lambda s: int(s.fillna(False).sum()),
+            ),
+            sessions_checked_out=(
+                "DID_BEGIN_CHECKOUT",
+                lambda s: int(s.fillna(False).sum()),
+            ),
+            sessions_purchased=(
+                "DID_PURCHASE",
+                lambda s: int(s.fillna(False).sum()),
+            ),
+            units_purchased=(
+                "UNITS_PURCHASED",
+                lambda s: int(s.fillna(0).sum()),
+            ),
+            revenue=(
+                "ITEM_REVENUE",
+                lambda s: float(s.fillna(0).sum()),
+            ),
+        )
+    )
+
+    # Drop long-tail items before ranking: "any stage reach" is the max across
+    # the four stage-reach counts for the item.
+    item_funnel["any_stage"] = item_funnel[[
+        "sessions_viewed", "sessions_carted",
+        "sessions_checked_out", "sessions_purchased",
+    ]].max(axis=1)
+    item_funnel = item_funnel[item_funnel["any_stage"] >= min_item_sessions].copy()
+
+    def _safe_ratio(num: pd.Series, den: pd.Series) -> pd.Series:
+        return (num / den).where(den > 0)
+
+    item_funnel["view_to_cart"] = _safe_ratio(
+        item_funnel["sessions_carted"], item_funnel["sessions_viewed"]
+    )
+    item_funnel["cart_to_checkout"] = _safe_ratio(
+        item_funnel["sessions_checked_out"], item_funnel["sessions_carted"]
+    )
+    item_funnel["checkout_to_purchase"] = _safe_ratio(
+        item_funnel["sessions_purchased"], item_funnel["sessions_checked_out"]
+    )
+    item_funnel["cart_to_purchase"] = _safe_ratio(
+        item_funnel["sessions_purchased"], item_funnel["sessions_carted"]
+    )
+    item_funnel["view_to_purchase"] = _safe_ratio(
+        item_funnel["sessions_purchased"], item_funnel["sessions_viewed"]
+    )
+
+    if item_funnel.empty:
+        st.info(
+            f"No items meet the minimum of {min_item_sessions} sessions. "
+            "Lower the threshold or broaden the filters."
+        )
+    else:
+        item_funnel = (
+            item_funnel
+            .sort_values(item_sort_metric, ascending=False)
+            .head(int(top_n_items))
+        )
+
+        display_items = item_funnel.rename(columns={
+            "item_label": "Item",
+            "sessions_viewed": "Viewed",
+            "sessions_carted": "Carted",
+            "sessions_checked_out": "Checked out",
+            "sessions_purchased": "Purchased",
+            "view_to_cart": "View -> Cart",
+            "cart_to_purchase": "Cart -> Purchase",
+            "view_to_purchase": "View -> Purchase",
+            "units_purchased": "Units",
+            "revenue": "Revenue",
+        })[[
+            "Item", "Viewed", "Carted", "Checked out", "Purchased",
+            "View -> Cart", "Cart -> Purchase", "View -> Purchase",
+            "Units", "Revenue",
+        ]]
+
+        st.dataframe(
+            display_items,
+            hide_index=True,
+            use_container_width=True,
+            column_config={
+                "Viewed": st.column_config.NumberColumn("Viewed", format="%d"),
+                "Carted": st.column_config.NumberColumn("Carted", format="%d"),
+                "Checked out": st.column_config.NumberColumn(
+                    "Checked out", format="%d"
+                ),
+                "Purchased": st.column_config.NumberColumn(
+                    "Purchased", format="%d"
+                ),
+                "View -> Cart": st.column_config.ProgressColumn(
+                    "View -> Cart", format="%.1f%%",
+                    min_value=0, max_value=1,
+                ),
+                "Cart -> Purchase": st.column_config.ProgressColumn(
+                    "Cart -> Purchase", format="%.1f%%",
+                    min_value=0, max_value=1,
+                ),
+                "View -> Purchase": st.column_config.ProgressColumn(
+                    "View -> Purchase", format="%.1f%%",
+                    min_value=0, max_value=1,
+                ),
+                "Units": st.column_config.NumberColumn("Units", format="%d"),
+                "Revenue": st.column_config.NumberColumn(
+                    "Revenue", format="$%.0f",
+                ),
+            },
+        )
+
+        # Horizontal bar chart: cart -> purchase rate for the same top items,
+        # ordered the same way as the table so visual + table line up.
+        chart_df = item_funnel[item_funnel["sessions_carted"] > 0].copy()
+        if not chart_df.empty:
+            fig_item = go.Figure(go.Bar(
+                y=chart_df["item_label"],
+                x=chart_df["cart_to_purchase"].fillna(0),
+                orientation="h",
+                marker_color="#54A24B",
+                text=[
+                    f"{v:.1%}" if pd.notnull(v) else "-"
+                    for v in chart_df["cart_to_purchase"]
+                ],
+                textposition="outside",
+                hovertemplate=(
+                    "<b>%{y}</b><br>"
+                    "Cart -> Purchase: %{x:.1%}<br>"
+                    "<extra></extra>"
+                ),
+            ))
+            fig_item.update_layout(
+                title=f"Cart -> Purchase rate, top {len(chart_df)} items",
+                xaxis={"tickformat": ".0%", "title": "Conversion rate"},
+                yaxis={"title": "", "autorange": "reversed"},
+                height=max(320, 28 * len(chart_df) + 100),
+                margin={"l": 0, "r": 0, "t": 40, "b": 10},
+            )
+            st.plotly_chart(fig_item, use_container_width=True)
+
 
 # ---------- Footer: sample sessions explorer ------------------------------- #
 
